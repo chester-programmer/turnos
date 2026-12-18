@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Liquidación de turnos por corte</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root{--bg:#eef1f4;--surface:#fff;--ink:#14202b;--muted:#5d6b78;--line:#d5dce3;--accent:#27456b;--fest:#b4541a;--ok:#1f7a5a;--bad:#b3362a;--rowf:#fbf0e6;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#10171e;--surface:#18222c;--ink:#e8edf2;--muted:#93a1ae;--line:#2b3947;--accent:#8db3e6;--fest:#f0a36b;--ok:#5fc9a0;--bad:#ef8a7e;--rowf:#2a2019;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:1080px;margin:0 auto;padding:20px 14px 60px}
+h1{font-size:1.5rem;margin:0 0 4px;letter-spacing:-.01em}
+h2{font-size:1.05rem;margin:30px 0 10px}
+.sub,.note{color:var(--muted)}
+.sub{margin:0 0 18px}.note{font-size:.82rem;margin:8px 2px 0}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:end;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px}
+label{display:flex;flex-direction:column;gap:3px;font-size:.82rem;color:var(--muted)}
+select,input,button{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:7px 9px}
+input[type=number]{width:150px}
+.ti{width:96px;text-align:center}
+input[type=text]{width:100%}
+input:disabled{opacity:.55}
+button{cursor:pointer;background:var(--ink);color:var(--surface);border-color:var(--ink)}
+button.alt{background:transparent;color:var(--ink);border-color:var(--line)}
+button.danger{background:transparent;color:var(--bad);border-color:var(--bad)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.spacer{flex:1}
+.wrap{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:10px}
+table{border-collapse:collapse;width:100%}
+th,td{padding:7px 9px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-size:.78rem;color:var(--muted);font-weight:600;background:var(--bg)}
+.n{text-align:right;font-variant-numeric:tabular-nums}
+tr.fest td{background:var(--rowf)}
+tfoot td{font-weight:600;background:var(--bg)}
+tfoot tr.big td{font-size:1rem;color:var(--accent)}
+tr:last-child td{border-bottom:0}
+.tag{font-size:.7rem;border:1px solid var(--fest);color:var(--fest);border-radius:20px;padding:1px 7px;margin-left:6px}
+.dash{color:var(--muted)}
+.clr{padding:3px 8px;font-size:.8rem}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-top:12px}
+.card{background:var(--surface);border:1px solid var(--line);border-left:6px solid var(--c,var(--accent));border-radius:8px;padding:12px 14px}
+.card span{font-size:.85rem;color:var(--muted);display:block}
+.card b{display:block;font-size:1.4rem;font-variant-numeric:tabular-nums}
+.card input{width:100%;margin-top:4px;font-size:1.1rem}
+.net{--c:var(--ok);margin-top:10px}.net b{font-size:2rem;color:var(--ok)}
+.msg{margin-top:10px;font-size:.85rem;color:var(--ok);min-height:1.2em}
+.range{margin:10px 2px 0;color:var(--muted);font-size:.9rem}
+</style>
+</head>
+<body>
+<main>
+<h1>Liquidación de turnos por corte</h1>
+<p class="sub">Escribe tu salario y tus turnos. Las horas, los recargos y los descuentos se calculan solos. <span id="ySt" style="margin-left:6px;font-weight:600"></span></p>
+
+<div class="bar">
+  <label>Salario básico mensual <input type="number" id="salary" min="0" step="1000" placeholder="0"></label>
+  <label>¿Recibes subsidio de transporte?
+    <select id="subYN"><option value="no">No</option><option value="si">Sí</option></select></label>
+  <label>Valor del subsidio (mensual) <input type="number" id="subVal" min="0" step="1" value="0" disabled></label>
+  <label>Horas ordinarias por día <input type="number" id="ordMax" min="1" max="24" step="0.5" value="8" style="width:90px"></label>
+</div>
+<p class="note">Las horas de un mismo día que pasen del límite de horas ordinarias se pagan como horas extra.</p>
+
+<h2>Valor de cada hora</h2>
+<div class="wrap"><table>
+  <thead><tr><th>Sigla</th><th>Tipo de hora</th><th>Fórmula</th><th class="n">Valor por hora</th></tr></thead>
+  <tbody id="rates"></tbody>
+</table></div>
+
+<h2>Turnos del corte</h2>
+<div class="bar">
+  <label>Año <select id="year"></select></label>
+  <label>Mes <select id="month"></select></label>
+  <label>Corte <select id="cut"><option value="A">Del 28 al 12</option><option value="B">Del 13 al 27</option></select></label>
+  <span class="spacer"></span>
+  <button id="btnHoy" class="alt">Ir al corte actual</button>
+</div>
+<div class="range" id="range"></div>
+<div class="wrap" style="margin-top:10px"><table style="min-width:900px">
+  <thead><tr><th>Día</th><th>Turno (entra – sale)</th>
+  <th class="n">HDO</th><th class="n">HNO</th><th class="n">HED</th><th class="n">HEN</th><th class="n">HDDF</th><th class="n">HNDF</th><th class="n">HEDDF</th><th class="n">HENDF</th><th></th></tr></thead>
+  <tbody id="rows"></tbody>
+  <tfoot id="foot"></tfoot>
+</table></div>
+<p class="note">Escribe las horas en formato de 24 h (ej. 18:30 o 1830); al salir del campo se muestran en 12 h (6:30 PM). Si el turno termina después de la medianoche, solo escribe la hora de salida (ej. 22:00 a 06:00). Cada hora se clasifica según el día real en que ocurre.</p>
+
+<h2>Pago del corte</h2>
+<div class="wrap"><table>
+  <tbody>
+    <tr><td>Valor de las horas del corte</td><td class="n" id="pHoras"></td></tr>
+    <tr><td>Subsidio de transporte (mitad del mensual)</td><td class="n" id="pSub"></td></tr>
+  </tbody>
+  <tfoot><tr class="big"><td>Total devengado en el corte</td><td class="n" id="pTot"></td></tr></tfoot>
+</table></div>
+<div class="cards">
+  <div class="card" style="--c:var(--fest)"><span>Salud (4%)</span><b id="dSalud"></b></div>
+  <div class="card" style="--c:var(--accent)"><span>Pensión (4%)</span><b id="dPen"></b></div>
+  <div class="card" style="--c:var(--bad)"><span>Otro descuento (opcional)</span><input type="number" id="extra" min="0" step="1" placeholder="0"></div>
+</div>
+<div class="card net"><span>Total a recibir después de salud, pensión y otros descuentos</span><b id="neto"></b></div>
+<p class="note">Salud y pensión se calculan sobre el valor de las horas, sin el subsidio de transporte.</p>
+
+<div class="bar" style="margin-top:20px">
+  <button id="btnSave">Descargar en Excel</button>
+  <label>Cargar archivo de Excel <input type="file" id="fileIn" accept=".xlsx,.xls"></label>
+  <span class="spacer"></span>
+  <button id="btnClear" class="danger">Borrar turnos de este corte</button>
+</div>
+<div class="msg" id="msg" role="status"></div>
+
+<details style="margin-top:30px"><summary style="cursor:pointer;font-weight:600">Ajustes de sincronización (opcional)</summary>
+<div class="bar">
+  <label style="flex:2;min-width:260px">URL de la base de datos (Firebase) <input type="text" id="yDb" placeholder="https://tu-proyecto-default-rtdb.firebaseio.com" autocomplete="off"></label>
+  <label style="flex:1;min-width:220px">Código de sincronización <input type="text" id="yCode" placeholder="Genera uno o pega el de tu otro dispositivo" autocomplete="off"></label>
+</div>
+<div class="bar" style="margin-top:10px">
+  <button id="yGen" class="alt">Generar código nuevo</button>
+  <button id="yLink">Copiar enlace para otro dispositivo</button>
+  <button id="ySync" class="alt">Sincronizar ahora</button>
+</div>
+<div class="msg" id="yMsg" role="status"></div>
+<p class="note">Todos los dispositivos con el mismo código ven y editan los mismos turnos. Los cambios se envían al instante y la página revisa novedades cada pocos segundos. Si no hay internet, los cambios quedan guardados y se envían al volver. No compartas tu código: quien lo tenga puede ver y editar tus turnos.</p>
+</details>
+
+<h2>Resumen de todos los cortes</h2>
+<div class="wrap"><table style="min-width:900px">
+  <thead><tr><th>Corte</th><th class="n">HDO</th><th class="n">HNO</th><th class="n">HED</th><th class="n">HEN</th><th class="n">HDDF</th><th class="n">HNDF</th><th class="n">HEDDF</th><th class="n">HENDF</th><th class="n">Devengado</th><th class="n">Neto</th></tr></thead>
+  <tbody id="hist"></tbody>
+</table></div>
+<p class="note">Cada corte guarda sus datos aparte. Cuando termina uno, el siguiente empieza en blanco y el anterior queda en este resumen.</p>
+</main>
+
+<script>
+const KEY="liquidacion_turnos_v2";
+const MESES=["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
+const DIAS=["Dom","Lun","Mar","Mié","Jue","Vie","Sáb"];
+const CATS=[["HDO","Hora diurna ordinaria",0],["HNO","Hora nocturna ordinaria",35],["HED","Hora extra diurna",25],["HEN","Hora extra nocturna",75],
+["HDDF","Hora diurna dominical/festiva",90],["HNDF","Hora nocturna dominical/festiva",125],["HEDDF","Hora extra diurna dominical/festiva",115],["HENDF","Hora extra nocturna dominical/festiva",165]];
+const pad=n=>String(n).padStart(2,"0"), $=id=>document.getElementById(id);
+const ds=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const addD=(d,n)=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+n);
+const money=(n,dec=0)=>n.toLocaleString("es-CO",{style:"currency",currency:"COP",minimumFractionDigits:dec,maximumFractionDigits:dec});
+const f2=n=>(Math.round(n*100)/100).toString();
+const fv=n=>n?f2(n):'<span class="dash">–</span>';
+
+/* ---------- Datos ---------- */
+let S={s:{salary:0,sub:false,subVal:0,ordMax:8},t:{},x:{},g:{}};
+try{
+  const raw=JSON.parse(localStorage.getItem(KEY)||"null");
+  if(raw) S=Object.assign(S,raw);
+}catch(e){}
+Object.keys(S.t).forEach(k=>{S.t[k]=[(S.t[k]&&S.t[k][0])||["",""]]});
+function persist(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}if(typeof onPersist==="function")onPersist()}
+
+/* ---------- Festivos Colombia ---------- */
+const hc={};
+function pascua(y){const a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451);return new Date(y,Math.floor((h+l-7*m+114)/31)-1,((h+l-7*m+114)%31)+1)}
+const aLunes=d=>addD(d,(8-d.getDay())%7);
+function festivos(y){
+  if(hc[y])return hc[y];const s=new Set(),P=pascua(y);
+  [[0,1],[4,1],[6,20],[7,7],[11,8],[11,25]].forEach(([m,d])=>s.add(ds(new Date(y,m,d))));
+  [[0,6],[2,19],[5,29],[7,15],[9,12],[10,1],[10,11]].forEach(([m,d])=>s.add(ds(aLunes(new Date(y,m,d)))));
+  s.add(ds(addD(P,-3)));s.add(ds(addD(P,-2)));[39,60,68].forEach(n=>s.add(ds(aLunes(addD(P,n)))));
+  return hc[y]=s;
+}
+const esFest=d=>d.getDay()===0||festivos(d.getFullYear()).has(ds(d));
+
+/* ---------- Cálculo ---------- */
+const hm=t=>{const[h,m]=t.split(":").map(Number);return h*60+m};
+function calcDia(fecha,turnos){
+  const r=Array(8).fill(0), lim=(+S.s.ordMax||8)*60;
+  const base=new Date(+fecha.slice(0,4),+fecha.slice(5,7)-1,+fecha.slice(8,10));
+  let acc=0;
+  (turnos||[]).forEach(t=>{
+    if(!t||!t[0]||!t[1])return;
+    let s=hm(t[0]),e=hm(t[1]);if(e<=s)e+=1440;
+    for(let i=s;i<e;i++){
+      acc++;
+      const d=addD(base,Math.floor(i/1440)),h=Math.floor((i%1440)/60);
+      const noche=h>=19||h<6, fest=esFest(d), extra=acc>lim;
+      const k=fest?(noche?(extra?7:5):(extra?6:4)):(noche?(extra?3:1):(extra?2:0));
+      r[k]++;
+    }
+  });
+  return r.map(x=>x/60);
+}
+const hdo=()=>(+S.s.salary||0)/210;
+const rate=i=>hdo()*(1+CATS[i][2]/100);
+const subCorte=()=>S.s.sub?(+S.s.subVal||0)/2:0;
+function liquidar(h,extra){
+  const horas=h.reduce((a,x,i)=>a+x*rate(i),0), sub=subCorte();
+  const salud=horas*0.04, pen=horas*0.04, dev=horas+sub;
+  return {horas,sub,dev,salud,pen,neto:dev-salud-pen-(+extra||0)};
+}
+
+/* ---------- Cortes ---------- */
+const rango=(y,m,c)=>c==="A"?[new Date(y,m-1,28),new Date(y,m,12)]:[new Date(y,m,13),new Date(y,m,27)];
+function claveCorte(d){
+  const dd=d.getDate();
+  if(dd>=28){const n=new Date(d.getFullYear(),d.getMonth()+1,1);return`${n.getFullYear()}-${pad(n.getMonth()+1)}-A`}
+  return dd<=12?`${d.getFullYear()}-${pad(d.getMonth()+1)}-A`:`${d.getFullYear()}-${pad(d.getMonth()+1)}-B`;
+}
+function etiqueta(k){
+  const[y,m,c]=k.split("-"),[a,b]=rango(+y,+m-1,c);
+  const f=d=>`${d.getDate()} ${MESES[d.getMonth()].slice(0,3).toLowerCase()}`;
+  return`${f(a)} – ${f(b)} ${b.getFullYear()}`;
+}
+const cutKey=()=>`${$("year").value}-${pad(+$("month").value+1)}-${$("cut").value}`;
+
+/* ---------- Interfaz ---------- */
+const hoy=new Date();
+for(let y=2026;y<=2036;y++)$("year").add(new Option(y,y));
+MESES.forEach((n,i)=>$("month").add(new Option(n,i)));
+
+/* horas: se escriben en 24 h y se muestran en 12 h */
+function parseHora(str){
+  const s=String(str).trim().toLowerCase().replace(/\./g,"");
+  if(!s)return "";
+  const m=s.match(/^(\d{1,2})(?::?(\d{2}))?\s*(am|pm)?$/);
+  if(!m)return null;
+  let h=+m[1],mi=+(m[2]||0);
+  if(m[3]){if(h<1||h>12)return null;h=h%12+(m[3]==="pm"?12:0)}
+  if(h>23||mi>59)return null;
+  return pad(h)+":"+pad(mi);
+}
+function fmt12(t){if(!t)return "";const[h,m]=t.split(":").map(Number);return`${h%12||12}:${pad(m)} ${h<12?"AM":"PM"}`}
+
+function msg(t,bad){const el=$("msg");el.style.color=bad?"var(--bad)":"";el.textContent=t;setTimeout(()=>{if(el.textContent===t)el.textContent=""},5000)}
+
+function groupCuts(){
+  const g={};
+  Object.keys(S.t).forEach(k=>{
+    const[y,m,d]=k.split("-").map(Number),ck=claveCorte(new Date(y,m-1,d)),r=calcDia(k,S.t[k]);
+    const a=g[ck]||(g[ck]=Array(8).fill(0));r.forEach((x,i)=>a[i]+=x);
+  });
+  return g;
+}
+
+function buildRows(){
+  const[ini,fin]=rango(+$("year").value,+$("month").value,$("cut").value);
+  $("range").textContent=`Corte del ${ini.getDate()} de ${MESES[ini.getMonth()]} al ${fin.getDate()} de ${MESES[fin.getMonth()]} de ${fin.getFullYear()}`;
+  let html="";
+  for(let d=new Date(ini);d<=fin;d=addD(d,1)){
+    const k=ds(d),t=(S.t[k]||[["",""]])[0],fest=esFest(d);
+    const inp=j=>`<input class="ti" type="text" inputmode="numeric" autocomplete="off" placeholder="${j?"Sale":"Entra"}" value="${fmt12(t[j])}" data-d="${k}" data-j="${j}" aria-label="${j?"Hora de salida":"Hora de entrada"} ${k} (24 h)">`;
+    html+=`<tr data-d="${k}" class="${fest?"fest":""}"><td>${DIAS[d.getDay()]} ${d.getDate()}/${pad(d.getMonth()+1)}${fest?'<span class="tag">festivo</span>':""}</td>
+    <td>${inp(0)} – ${inp(1)}</td>${'<td class="n h"></td>'.repeat(8)}
+    <td><button class="alt clr" data-clear="${k}">Limpiar</button></td></tr>`;
+  }
+  $("rows").innerHTML=html;
+}
+
+function compute(){
+  $("rates").innerHTML=CATS.map((c,i)=>`<tr><td><b>${c[0]}</b></td><td>${c[1]}</td><td>${i===0?"Salario ÷ 210":"1 hora ordinaria + "+c[2]+"%"}</td><td class="n">${money(rate(i),2)}</td></tr>`).join("");
+  const tot=Array(8).fill(0);
+  $("rows").querySelectorAll("tr").forEach(tr=>{
+    const r=calcDia(tr.dataset.d,S.t[tr.dataset.d]);
+    tr.querySelectorAll("td.h").forEach((td,i)=>td.innerHTML=fv(r[i]));
+    r.forEach((x,i)=>tot[i]+=x);
+  });
+  const th=tot.reduce((a,b)=>a+b,0);
+  $("foot").innerHTML=`<tr><td colspan="2">Total horas (${f2(th)} h)</td>${tot.map(x=>`<td class="n">${f2(x)}</td>`).join("")}<td></td></tr>
+  <tr class="big"><td colspan="2">Total a pagar por columna</td>${tot.map((x,i)=>`<td class="n">${money(x*rate(i))}</td>`).join("")}<td></td></tr>`;
+  const L=liquidar(tot,S.x[cutKey()]);
+  $("pHoras").textContent=money(L.horas);$("pSub").textContent=money(L.sub);$("pTot").textContent=money(L.dev);
+  $("dSalud").textContent=money(L.salud);$("dPen").textContent=money(L.pen);$("neto").textContent=money(L.neto);
+  const g=groupCuts(),keys=Object.keys(g).filter(k=>g[k].some(x=>x>0)).sort().reverse();
+  $("hist").innerHTML=keys.length?keys.map(k=>{
+    const H=liquidar(g[k],S.x[k]);
+    return`<tr><td>${etiqueta(k)}</td>${g[k].map(x=>`<td class="n">${fv(x)}</td>`).join("")}<td class="n">${money(H.dev)}</td><td class="n">${money(H.neto)}</td></tr>`;
+  }).join(""):'<tr><td colspan="11" class="dash">Aún no hay turnos guardados.</td></tr>';
+}
+function render(){buildRows();compute()}
+
+function syncInputs(){
+  $("salary").value=S.s.salary||"";$("subYN").value=S.s.sub?"si":"no";
+  $("subVal").value=S.s.sub?S.s.subVal:0;$("subVal").disabled=!S.s.sub;
+  $("ordMax").value=S.s.ordMax||8;$("extra").value=S.x[cutKey()]||"";
+}
+function irAHoy(){
+  let[y,m,c]=claveCorte(hoy).split("-");
+  $("year").value=Math.min(Math.max(+y,2026),2036);$("month").value=+m-1;$("cut").value=c;
+  syncInputs();render();
+}
+
+/* configuración */
+$("salary").addEventListener("input",()=>{S.s.salary=+$("salary").value||0;persist();compute()});
+$("subYN").addEventListener("change",()=>{
+  const on=$("subYN").value==="si";$("subVal").disabled=!on;if(!on)$("subVal").value=0;
+  S.s.sub=on;S.s.subVal=on?(+$("subVal").value||0):0;persist();compute();
+});
+$("subVal").addEventListener("input",()=>{S.s.subVal=+$("subVal").value||0;persist();compute()});
+$("ordMax").addEventListener("input",()=>{S.s.ordMax=+$("ordMax").value||8;persist();compute()});
+$("extra").addEventListener("input",()=>{
+  const v=+$("extra").value||0,k=cutKey();
+  if(v)S.x[k]=v;else delete S.x[k];
+  persist();compute();
+});
+
+/* turnos */
+$("rows").addEventListener("focusin",e=>{
+  const el=e.target;if(!el.dataset.d)return;
+  el.value=(S.t[el.dataset.d]||[["",""]])[0][+el.dataset.j]||"";el.select();
+});
+$("rows").addEventListener("focusout",e=>{
+  const el=e.target;if(!el.dataset.d)return;
+  el.value=fmt12((S.t[el.dataset.d]||[["",""]])[0][+el.dataset.j]);
+});
+$("rows").addEventListener("change",e=>{
+  const el=e.target;if(!el.dataset.d)return;
+  const k=el.dataset.d,j=+el.dataset.j,t=(S.t[k]||[["",""]])[0].slice(),v=parseHora(el.value);
+  if(v===null){msg("Hora no válida. Escríbela en formato de 24 h, por ejemplo 18:30.",true);el.value=fmt12(t[j]);return}
+  t[j]=v;el.value=fmt12(v);
+  if(!t[0]&&!t[1])delete S.t[k];else S.t[k]=[t];
+  persist();compute();
+});
+$("rows").addEventListener("click",e=>{const k=e.target.dataset.clear;if(!k)return;delete S.t[k];persist();render()});
+["year","month","cut"].forEach(id=>$(id).addEventListener("change",()=>{$("extra").value=S.x[cutKey()]||"";render()}));
+$("btnHoy").addEventListener("click",irAHoy);
+$("btnClear").addEventListener("click",()=>{
+  if(!confirm("¿Borrar todos los turnos de este corte?"))return;
+  const[ini,fin]=rango(+$("year").value,+$("month").value,$("cut").value);
+  for(let d=new Date(ini);d<=fin;d=addD(d,1))delete S.t[ds(d)];
+  delete S.x[cutKey()];$("extra").value="";persist();render();msg("Corte borrado.");
+});
+
+/* ---------- Excel ---------- */
+function hayXlsx(){
+  if(typeof XLSX==="undefined"){msg("No se pudo cargar la librería de Excel. Conéctate a internet y recarga la página.",true);return false}
+  return true;
+}
+$("btnSave").addEventListener("click",()=>{
+  if(!hayXlsx())return;
+  const wb=XLSX.utils.book_new();
+  const add=(name,rows,cols)=>{const ws=XLSX.utils.aoa_to_sheet(rows);ws["!cols"]=cols.map(w=>({wch:w}));XLSX.utils.book_append_sheet(wb,ws,name)};
+
+  const turnos=[["Fecha (AAAA-MM-DD)","Entrada (24 h)","Salida (24 h)","Entrada (12 h)","Salida (12 h)"]];
+  Object.keys(S.t).sort().forEach(k=>{const t=S.t[k][0];turnos.push([k,t[0],t[1],fmt12(t[0]),fmt12(t[1])])});
+  add("Turnos",turnos,[20,15,15,15,15]);
+
+  add("Configuración",[["Campo","Valor"],["Salario básico mensual",+S.s.salary||0],["Subsidio de transporte (Sí/No)",S.s.sub?"Sí":"No"],
+    ["Valor del subsidio mensual",+S.s.subVal||0],["Horas ordinarias por día",+S.s.ordMax||8]],[34,16]);
+
+  const desc=[["Corte (AAAA-MM-A o B)","Otro descuento","Periodo"]];
+  Object.keys(S.x).sort().forEach(k=>desc.push([k,S.x[k],etiqueta(k)]));
+  add("Descuentos",desc,[24,16,26]);
+
+  const g=groupCuts(),res=[["Corte",...CATS.map(c=>c[0]),"Devengado","Salud","Pensión","Otro descuento","Neto"]];
+  Object.keys(g).filter(k=>g[k].some(x=>x>0)).sort().forEach(k=>{
+    const L=liquidar(g[k],S.x[k]);
+    res.push([etiqueta(k),...g[k].map(x=>Math.round(x*100)/100),Math.round(L.dev),Math.round(L.salud),Math.round(L.pen),+S.x[k]||0,Math.round(L.neto)]);
+  });
+  add("Resumen",res,[22,8,8,8,8,8,8,8,8,14,12,12,16,14]);
+
+  XLSX.writeFile(wb,"liquidacion-turnos.xlsx");
+  msg("Archivo liquidacion-turnos.xlsx descargado.");
+});
+
+function cellTime(v){
+  if(v===undefined||v===null||v==="")return "";
+  if(typeof v==="number"){const mi=Math.round((v%1)*1440);return pad(Math.floor(mi/60)%24)+":"+pad(mi%60)}
+  return parseHora(v);
+}
+function cellDate(v){
+  if(typeof v==="number"){const d=new Date(Math.round((v-25569)*864e5));return`${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())}`}
+  const s=String(v||"").trim();
+  if(/^\d{4}-\d{2}-\d{2}$/.test(s))return s;
+  const m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  return m?`${m[3]}-${pad(+m[2])}-${pad(+m[1])}`:null;
+}
+$("fileIn").addEventListener("change",async e=>{
+  const f=e.target.files[0];e.target.value="";
+  if(!f||!hayXlsx())return;
+  if(!confirm("Se reemplazarán los datos actuales por los del archivo. ¿Continuar?"))return;
+  try{
+    const wb=XLSX.read(await f.arrayBuffer(),{type:"array"});
+    const rows=n=>wb.Sheets[n]?XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,defval:""}):null;
+    const T=rows("Turnos");if(!T)throw new Error("Falta la hoja Turnos");
+    const t={};let malas=0;
+    T.slice(1).forEach(r=>{
+      if(r[0]===""&&r[1]===""&&r[2]==="")return;
+      const fecha=cellDate(r[0]),a=cellTime(r[1]),b=cellTime(r[2]);
+      if(!fecha||a===null||b===null){malas++;return}
+      if(a||b)t[fecha]=[[a,b]];
+    });
+    S.t=t;
+    const C=rows("Configuración");
+    if(C)S.s={salary:+C[1]?.[1]||0,sub:/^s[ií]/i.test(String(C[2]?.[1])),subVal:0,ordMax:+C[4]?.[1]||8},S.s.subVal=S.s.sub?(+C[3]?.[1]||0):0;
+    const D=rows("Descuentos");
+    if(D){S.x={};D.slice(1).forEach(r=>{const k=String(r[0]).trim(),v=+r[1];if(/^\d{4}-\d{2}-[AB]$/.test(k)&&v)S.x[k]=v})}
+    persist();syncInputs();render();
+    msg(malas?`Datos cargados. ${malas} fila(s) con fecha u hora no válida se omitieron.`:"Datos cargados.",!!malas);
+  }catch(err){msg("No se pudo leer el archivo de Excel. Revisa que tenga las hojas y el formato de la descarga.",true)}
+});
+
+/* ---------- Sincronización entre dispositivos (Firebase Realtime Database) ---------- */
+const DB_PREDETERMINADA="https://turnos-salario-default-rtdb.firebaseio.com";   // PEGA AQUÍ la URL de tu base de Firebase (entre las comillas)
+const CODIGO_PREDETERMINADO="RfT29ZnDvzvCB7DZYNpxgtExIy7UWSRf"; // identifica tus datos; es el mismo en todos tus dispositivos
+let Y={};try{Y=JSON.parse(localStorage.getItem("liq_sync")||"{}")}catch(e){}
+(function(){ // enlace para configurar otro dispositivo: ...#db=...&code=...
+  const p=new URLSearchParams(location.hash.slice(1));
+  if(p.get("code")){Y.code=p.get("code");if(p.get("db"))Y.db=p.get("db");try{localStorage.setItem("liq_sync",JSON.stringify(Y))}catch(e){}history.replaceState(null,"",location.pathname+location.search)}
+})();
+if(!Y.db)Y.db=DB_PREDETERMINADA;
+if(!Y.code)Y.code=CODIGO_PREDETERMINADO;
+const saveY=()=>{try{localStorage.setItem("liq_sync",JSON.stringify(Y))}catch(e){}};
+const saveLocal=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const syncOn=()=>!!(Y.db&&Y.code);
+const baseUrl=()=>Y.db.replace(/\/+$/,"")+"/turnos/"+encodeURIComponent(Y.code);
+
+/* base = último estado conocido del servidor */
+let R={code:"",f:{}};
+try{R=JSON.parse(localStorage.getItem("liq_sync_r")||"null")||R}catch(e){}
+const Rf=()=>R.code===Y.code?R.f:{};
+const saveR=f=>{R={code:Y.code,f};try{localStorage.setItem("liq_sync_r",JSON.stringify(R))}catch(e){}};
+const J=v=>v===undefined?"u":JSON.stringify(v,(k,x)=>x&&typeof x==="object"&&!Array.isArray(x)?Object.keys(x).sort().reduce((o,z)=>(o[z]=x[z],o),{}):x);
+
+function flatL(){
+  const f={};
+  for(const k in S.t){const t=S.t[k][0];f["t/"+k]={a:t[0]||"",b:t[1]||""}}
+  for(const k in S.x)f["x/"+k]=S.x[k];
+  f.s=JSON.parse(JSON.stringify(S.s));return f;
+}
+function flatR(r){
+  const f={};r=r||{};
+  for(const k in (r.t||{}))f["t/"+k]=r.t[k];
+  for(const k in (r.x||{}))f["x/"+k]=r.x[k];
+  if(r.s)f.s=r.s;return f;
+}
+function aplicar(f){
+  const t={},x={};let s=S.s;
+  for(const k in f){
+    if(k==="s")s=f[k];
+    else if(k[0]==="t"){const v=f[k];if(v&&(v.a||v.b))t[k.slice(2)]=[[v.a||"",v.b||""]]}
+    else if(k[0]==="x")x[k.slice(2)]=f[k];
+  }
+  S.t=t;S.x=x;S.s=Object.assign({salary:0,sub:false,subVal:0,ordMax:8},s);
+}
+
+const editing=()=>{const a=document.activeElement;return !!(a&&a.matches&&a.matches("#rows input,#salary,#subVal,#ordMax,#extra"))};
+function estado(t,c){const el=$("ySt");if(el){el.textContent=t;el.style.color=c||""}}
+async function http(path,opt){
+  const ac=new AbortController(),to=setTimeout(()=>ac.abort(),12000);
+  try{
+    const r=await fetch(baseUrl()+path,{...opt,signal:ac.signal});
+    if(!r.ok)throw new Error(r.status===401||r.status===403?"La base de datos rechazó el acceso. Revisa las reglas.":"Error "+r.status);
+    return await r.json();
+  }finally{clearTimeout(to)}
+}
+
+let busy=false,again=false,timer=0;
+async function syncNow(){
+  if(!syncOn()){estado("Falta la URL de la base (ver LEEME)","var(--bad)");return}
+  if(busy){again=true;return}
+  if(editing()){clearTimeout(timer);timer=setTimeout(syncNow,1500);return}
+  busy=true;
+  try{
+    const rf=flatR(await http(".json")),lf=flatL(),bf=Rf(),merged={},up={};
+    const keys=new Set([...Object.keys(lf),...Object.keys(rf),...Object.keys(bf)]);
+    keys.forEach(k=>{
+      const l=lf[k],r=rf[k],b=bf[k];
+      let m;
+      if(k==="s"&&b===undefined&&r!==undefined)m=r;      // primer enlace: manda la configuración del servidor
+      else m=J(l)!==J(b)?l:r;                             // cambio local gana; si no, se toma lo del servidor
+      if(m!==undefined)merged[k]=m;
+      if(J(m)!==J(r))up[k]=m===undefined?null:m;
+    });
+    if(Object.keys(up).length)await http(".json",{method:"PATCH",body:JSON.stringify(up)});
+    if(J(flatL())!==J(lf)){again=true}                   // el usuario editó mientras se sincronizaba: reintentar
+    else{
+      saveR(merged);
+      if(J(lf)!==J(merged)){aplicar(merged);saveLocal();syncInputs();render()}
+      estado("● Sincronizado","var(--ok)");
+      $("yMsg").textContent="";
+    }
+  }catch(e){
+    estado("● Sin conexión: se enviará al volver","var(--bad)");
+    $("yMsg").style.color="var(--bad)";$("yMsg").textContent=e.name==="AbortError"?"La base de datos no respondió.":e.message;
+  }finally{busy=false;if(again){again=false;setTimeout(syncNow,300)}}
+}
+function onPersist(){if(!syncOn())return;clearTimeout(timer);timer=setTimeout(syncNow,700)}
+
+setInterval(()=>{if(!document.hidden)syncNow()},6000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)syncNow()});
+window.addEventListener("online",syncNow);
+
+/* configuración */
+$("yDb").value=Y.db||"";$("yCode").value=Y.code||"";
+function cfg(){
+  Y.db=$("yDb").value.trim().replace(/\.json$/,"").replace(/\/+$/,"");
+  Y.code=$("yCode").value.trim().replace(/[^A-Za-z0-9_-]/g,"");
+  $("yDb").value=Y.db;$("yCode").value=Y.code;saveY();syncNow();
+}
+["yDb","yCode"].forEach(id=>$(id).addEventListener("change",cfg));
+$("yGen").addEventListener("click",()=>{
+  if(Y.code&&!confirm("Esto cambia el código de sincronización de este dispositivo. ¿Continuar?"))return;
+  const a=new Uint8Array(16);crypto.getRandomValues(a);
+  $("yCode").value=[...a].map(b=>b.toString(36).padStart(2,"0")).join("");cfg();
+});
+$("yLink").addEventListener("click",async()=>{
+  if(!syncOn()){$("yMsg").style.color="var(--bad)";$("yMsg").textContent="Primero escribe la URL de la base de datos y genera un código.";return}
+  const url=location.origin+location.pathname+"#"+new URLSearchParams({db:Y.db,code:Y.code});
+  try{await navigator.clipboard.writeText(url);$("yMsg").style.color="";$("yMsg").textContent="Enlace copiado. Ábrelo en el otro dispositivo y quedará conectado."}
+  catch(e){prompt("Copia este enlace y ábrelo en el otro dispositivo:",url)}
+});
+$("ySync").addEventListener("click",syncNow);
+estado(syncOn()?"Sincronizando…":"Falta la URL de la base (ver LEEME)");
+syncNow();
+
+irAHoy();
+</script>
+</body>
+</html>
